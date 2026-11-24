@@ -105,7 +105,11 @@ async function loadRecent() {
     const grp = (o) => (o.completion ? 3 : o.started ? 1 : o.arrival ? 0 : 2);
     const prio = (o) => (o.priority && !o.completion ? 0 : 1); // ostajan priorisoimat keskeneräiset tilaukset kärkeen
     recent.sort((a, b) => prio(a) - prio(b) || (prio(a) === 0 ? a.priority.t - b.priority.t : 0) || grp(a) - grp(b) || (grp(a) === 0 ? a.arrival - b.arrival : grp(a) === 3 ? b.completion - a.completion : b.loadedAt - a.loadedAt));
-    recent = recent.slice(0, 40);
+    // Rajataan erikseen: avoimet (enintaan 100) ja valmiit (60 viimeisinta). Aiempi yhteinen 40 rivin raja leikkasi valmiit pois,
+    // kun avoimia/saapumattomia tilauksia oli yli 40, eika valmiita tilauksia voinut enaa avata.
+    const open = recent.filter((o) => !o.isDone).slice(0, 100);
+    const done = recent.filter((o) => o.isDone).sort((a, b) => (b.completion || b.loadedAt) - (a.completion || a.loadedAt)).slice(0, 60);
+    recent = open.concat(done);
   } catch { recent = []; }
 }
 
