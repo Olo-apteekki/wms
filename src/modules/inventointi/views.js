@@ -1,5 +1,6 @@
 // Inventoinnin näkymät (laskenta). Puhtaita funktioita; kaikki data esc():n kautta.
 import { esc } from "../../lib/ui.js";
+import { workerFieldHtml } from "../../lib/identity.js";
 
 const result = (r) => (r ? `<div class="scan-result ${r.type === "ok" ? "scan-ok" : "scan-fail"}">${esc(r.text)}</div>` : "");
 const err = (e) => (e ? `<div class="error">${esc(e)}</div>` : "");
@@ -21,9 +22,7 @@ export function setupView(v) {
     <a class="back" href="../../../index.html">← WMS</a>
     ${storeKind === "local" ? `<div class="mode-banner">⚠ Paikallinen tila: laskennat eivät jakaudu laitteiden välillä.</div>` : ""}
     <div class="card"><h1>📋 Inventointi</h1><p class="sub">Olo-apteekki</p>
-      <div class="mb-12"><label class="label">Käyttäjä</label>
-        <select class="select" data-change="worker"><option value="">— Valitse —</option>
-          ${workers.map((w) => `<option value="${esc(w)}"${w === currentWorker ? " selected" : ""}>${esc(w)}</option>`).join("")}</select></div>
+      ${workerFieldHtml({ workers, currentWorker, locked: v.workerLocked }, esc)}
       <div class="mb-12"><label class="label">Laite</label>
         <div class="flex gap-8">
           <button class="device-btn${S.device === "phone" ? " on" : ""}" data-action="device" data-device="phone">📱 Puhelin</button>

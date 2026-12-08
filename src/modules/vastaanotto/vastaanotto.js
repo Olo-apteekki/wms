@@ -10,7 +10,7 @@ import { fetchCsvText, downloadCsv } from "../../lib/csv.js";
 import { loadJson, saveJson } from "../../lib/storage.js";
 import { loginHtml, doLogin } from "../../lib/auth-ui.js";
 import { $ } from "../../lib/ui.js";
-import { WORKERS } from "../../config/workers.js";
+import { loadIdentity } from "../../lib/identity.js";
 import { parseMaster, eanMatches, boxKey, ownerSlug, supplierCartKey } from "../hyllytys/domain.js";
 import { parseOrderWorkbook, buildRec, summarize, lineKey, lineStatus, buildXml, xmlFileName, splitToCarts, placement, cartDelta, combineDayCarts, dayOrderList, sentKey } from "./domain.js";
 import { startView, orderView, deviationRows } from "./views.js";
@@ -22,6 +22,7 @@ const app = $("app");
 
 let store, user = null, camera = null;
 let currentWorker = loadJson("wms_worker", "");
+let workerList = [], workerLocked = false; // lukittu = nimi tulee henkilökohtaisesta tilistä
 let autoShip = loadJson("wms_vastaanotto_autoship", false); // valinnainen: tilauksen valmistuttua kärryt siirtyvät automaattisesti hyllytykseen (oletuksena pois, kärryt viedään käsin)
 let completing = false;
 let autoVoice = loadJson("wms_vastaanotto_autovoice", false); // puhe käynnistyy itsestään skannauksen jälkeen
@@ -38,7 +39,7 @@ let S = {
 /* ───────── Render (säilyttää kentän fokuksen) ───────── */
 function viewModel() {
   return {
-    S, workers: WORKERS, currentWorker, storeKind: store.kind, recent, voiceOn: !!voice, autoVoice, autoShip,
+    S, workers: workerList, workerLocked, currentWorker, storeKind: store.kind, recent, voiceOn: !!voice, autoVoice, autoShip,
     camOk: cameraSupported(), camOn: !!camera?.running, dirOk: typeof window.showDirectoryPicker === "function",
     xmlName: S.order ? xmlFileName(S.order.supplier, S.order.orderDate) : "",
   };
@@ -105,8 +106,8 @@ async function loadRecent() {
     const grp = (o) => (o.completion ? 3 : o.started ? 1 : o.arrival ? 0 : 2);
     const prio = (o) => (o.priority && !o.completion ? 0 : 1); // ostajan priorisoimat keskeneräiset tilaukset kärkeen
     recent.sort((a, b) => prio(a) - prio(b) || (prio(a) === 0 ? a.priority.t - b.priority.t : 0) || grp(a) - grp(b) || (grp(a) === 0 ? a.arrival - b.arrival : grp(a) === 3 ? b.completion - a.completion : b.loadedAt - a.loadedAt));
-    // Rajataan erikseen: avoimet (enintaan 100) ja valmiit (60 viimeisinta). Aiempi yhteinen 40 rivin raja leikkasi valmiit pois,
-    // kun avoimia/saapumattomia tilauksia oli yli 40, eika valmiita tilauksia voinut enaa avata.
+    // Rajataan erikseen: avoimet (enintään 100) ja valmiit (60 viimeisintä). Aiempi yhteinen 40 rivin raja leikkasi valmiit pois,
+    // kun avoimia/saapumattomia tilauksia oli yli 40, eikä valmiita tilauksia voinut enää avata.
     const open = recent.filter((o) => !o.isDone).slice(0, 100);
     const done = recent.filter((o) => o.isDone).sort((a, b) => (b.completion || b.loadedAt) - (a.completion || a.loadedAt)).slice(0, 60);
     recent = open.concat(done);
@@ -497,6 +498,7 @@ function devsText() {
 
 /* ───────── Tapahtumat ───────── */
 const actions = {
+  "sign-out": async () => { await store.auth.signOut(); },
   login: async () => { setState({ error: await doLogin(store, $("login-email"), $("login-pass")) }); },
   "load-file": loadFile,
   "refresh-recent": async () => { await loadRecent(); setState({ error: null }); },
@@ -640,7 +642,16 @@ app.addEventListener("keydown", (e) => {
 async function init() {
   store = await createStore();
   camera = createCamera({ video: $("cam-video"), flash: $("cam-flash"), onCode: handleScan });
-  store.auth.onChange(async (u) => { user = u; if (u) await loadRecent(); render(); });
+  store.auth.onChange(async (u) => {
+    user = u;
+    if (u) {
+      const id = await loadIdentity(store, u);
+      workerList = id.workers; workerLocked = !!id.me;
+      if (id.me) currentWorker = id.me;
+      await loadRecent();
+    } else { workerLocked = false; currentWorker = loadJson("wms_worker", ""); }
+    render();
+  });
   render();
 }
 

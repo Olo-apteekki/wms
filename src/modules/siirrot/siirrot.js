@@ -9,7 +9,7 @@ import { loadJson, saveJson } from "../../lib/storage.js";
 import { esc, $, show } from "../../lib/ui.js";
 import { createStore, todayKey } from "../../lib/store/index.js";
 import { loginHtml, doLogin } from "../../lib/auth-ui.js";
-import { WORKERS } from "../../config/workers.js";
+import { loadIdentity } from "../../lib/identity.js";
 
 const CSV_URL = "https://storage.googleapis.com/olo-export-data/export_siirtoehdotus_app000000000000.csv";
 const KEY_PHASE = "wms_siirrot_phase";
@@ -314,9 +314,13 @@ function subscribeShared() {
   unsub = store.subscribe(basePath(), (val) => { shared = val || {}; if (allItems.length) { refresh(); if (view === "free" && locations && occupied) renderFree(); } });
 }
 
+let workerList = [], workerLocked = false; // lukittu = nimi tulee henkilökohtaisesta tilistä
 function renderWorkerSelect() {
   const sel = $("worker-sel");
-  sel.innerHTML = `<option value="">— Käyttäjä —</option>` + WORKERS.map((w) => `<option value="${esc(w)}"${w === me ? " selected" : ""}>${esc(w)}</option>`).join("");
+  $("signout-btn").style.display = workerLocked ? "" : "none";
+  sel.disabled = workerLocked;
+  if (workerLocked) { sel.innerHTML = `<option value="${esc(me)}" selected>${esc(me)}</option>`; return; }
+  sel.innerHTML = `<option value="">— Käyttäjä —</option>` + workerList.map((w) => `<option value="${esc(w)}"${w === me ? " selected" : ""}>${esc(w)}</option>`).join("");
 }
 
 // Hakee ehdotukset. Päivityksessä omat keskeneräiset siirrot säilyvät listalla, vaikka ehdotus olisi muuttunut.
@@ -410,9 +414,13 @@ $("login-view").addEventListener("click", async (e) => {
 
 (async function init() {
   store = await createStore();
-  store.auth.onChange((u) => {
+  $("signout-btn").addEventListener("click", async () => { await store.auth.signOut(); location.reload(); });
+  store.auth.onChange(async (u) => {
     user = u;
-    if (store.auth.required && !user) { showLogin(null); return; }
+    if (store.auth.required && !user) { workerLocked = false; me = loadJson("wms_worker", ""); showLogin(null); return; }
+    const id = await loadIdentity(store, u);
+    workerList = id.workers; workerLocked = !!id.me;
+    if (id.me) me = id.me;
     show($("login-view"), false);
     fetchData();
   });

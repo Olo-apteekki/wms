@@ -8,7 +8,7 @@ import { listenNumbers } from "../../lib/speech.js";
 import { loadJson, saveJson, removeKeys } from "../../lib/storage.js";
 import { fetchCsvText } from "../../lib/csv.js";
 import { $ } from "../../lib/ui.js";
-import { WORKERS } from "../../config/workers.js";
+import { loadIdentity, toLoginEmail } from "../../lib/identity.js";
 import {
   CARTS, cartName, parseLoc, physicalAisle, cartOfLoc, plateOf, sortRoute, parseMaster, parseXml, mergeParsed, decodeXmlBuffer,
   enrichItem, lookupMaster, eanMatches, boxKey, findBox, batchList, batchItems, totals, isCounted, parseShrinkCsv, SHRINK_THRESHOLD_EUR,
@@ -25,6 +25,7 @@ const day = todayKey();
 let store;
 let fb = emptyFb();
 let currentWorker = loadJson(KEY_WORKER, "");
+let workerList = [], workerLocked = false; // lukittu = nimi tulee henkilökohtaisesta tilistä
 let undoStack = [];
 let tickTimer = null;
 let user = null;
@@ -80,7 +81,7 @@ function setState(u) {
 }
 
 function viewModel() {
-  return { S, fb, master: S.master, workers: WORKERS, currentWorker, sessionId, storeKind: store.kind, undoCount: undoStack.length, elapsedSec: elapsedSec(), now: Date.now() };
+  return { S, fb, master: S.master, workers: workerList, workerLocked, currentWorker, sessionId, storeKind: store.kind, undoCount: undoStack.length, elapsedSec: elapsedSec(), now: Date.now() };
 }
 
 function render() {
@@ -610,8 +611,9 @@ function processScan(val) {
 
 /* ───────── Tapahtumat ───────── */
 const actions = {
+  "sign-out": async () => { clearSaved(); await store.auth.signOut(); location.reload(); },
   login: async () => {
-    try { await store.auth.signIn($("login-email").value.trim(), $("login-pass").value); setState({ error: null }); }
+    try { await store.auth.signIn(toLoginEmail($("login-email").value), $("login-pass").value); setState({ error: null }); }
     catch (e) { setState({ error: "Kirjautuminen epäonnistui: " + (e.code || e.message) }); }
   },
   load: loadData,
@@ -702,7 +704,15 @@ async function init() {
   camera = createCamera({ video: $("cam-video"), flash: $("cam-flash"), onCode: processScan });
   if (!cameraSupported()) $("cam-toggle").style.display = "none";
 
-  store.auth.onChange((u) => { user = u; render(); });
+  store.auth.onChange(async (u) => {
+    user = u;
+    if (u) {
+      const id = await loadIdentity(store, u);
+      workerList = id.workers; workerLocked = !!id.me;
+      if (id.me) currentWorker = id.me;
+    } else { workerLocked = false; currentWorker = loadJson(KEY_WORKER, ""); }
+    render();
+  });
 
   if (restore()) {
     subscribeSession();

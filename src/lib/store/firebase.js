@@ -22,6 +22,16 @@ export async function createFirebaseStore(config) {
       onChange: (cb) => authm.onAuthStateChanged(auth, cb),
       signIn: (email, password) => authm.signInWithEmailAndPassword(auth, email, password),
       signOut: () => authm.signOut(auth),
+      // Tunnuksen aktivointi (ks. firebase/KAYTTAJAHALLINTA.md): oma tili + jäsenyys kutsukoodilla
+      register: (email, password) => authm.createUserWithEmailAndPassword(auth, email, password),
+      // Jäsenyys kahdessa vaiheessa (säännöt tarkistavat kummankin): 1) koodin lunastus `claimed/<tunnus>` (vain ensimmäinen oikealla koodilla),
+      // 2) `members/<uid>` (vain jos lunastus on tehnyt juuri tämä käyttäjä). Vaihe 1 voi jo olla tehty aiemmin keskeytyneellä yrityksellä.
+      async claimMember(tunnus, code) {
+        const uid = auth.currentUser.uid;
+        try { await dbm.set(r(`claimed/${tunnus}`), { uid, code }); } catch { /* jo lunastettu: yritetään jäsenyyttä silti */ }
+        await dbm.set(r(`members/${uid}`), { tunnus });
+      },
+      changePassword: (newPassword) => authm.updatePassword(auth.currentUser, newPassword),
     },
     async get(path) { return (await dbm.get(r(path))).val(); },
     set: (path, value) => dbm.set(r(path), value),

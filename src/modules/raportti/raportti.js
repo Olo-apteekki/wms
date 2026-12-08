@@ -4,6 +4,8 @@ import { createStore, todayKey } from "../../lib/store/index.js";
 import { loginHtml, doLogin } from "../../lib/auth-ui.js";
 import { esc, $ } from "../../lib/ui.js";
 import { loadJson, saveJson } from "../../lib/storage.js";
+import { loadIdentity } from "../../lib/identity.js";
+let accountName = null; // henkilökohtaisen tilin nimi (jos käytössä)
 import {
   summarizeShelving, summarizeScanLog, summarizeUnloading, activeNow, summarizeInventory, summarizeTransfers, summarizeReceiving, summarizeNotArrived, fmtDuration, timeOf, dateTimeOf,
 } from "./report.js";
@@ -200,7 +202,7 @@ app.addEventListener("click", async (e) => {
     const o = receiving[id];
     const label = o?.meta ? `${o.meta.supplier?.name || id} (${o.meta.orderDate || ""})` : id;
     if (!confirm(`Poistetaanko tilaus ${label}?\n\nTilaus piilotetaan Vastaanotosta ja Raportista. Tiedot säilyvät tietokannassa, joten Sheetsistä uudelleen haettu tilaus ei palaa listalle.`)) return;
-    let by = loadJson("wms_worker", "");
+    let by = accountName || loadJson("wms_worker", "");
     if (!by) { by = (prompt("Nimesi (tallentuu poistomerkintään):") || "").trim(); if (!by) return; saveJson("wms_worker", by); }
     await store.set(`vastaanotto/${id}/cancelled`, { t: Date.now(), by });
     return;
@@ -209,7 +211,7 @@ app.addEventListener("click", async (e) => {
   if (pr) {
     const id = pr.dataset.id;
     if (pr.dataset.action === "prio-off") { await store.remove(`vastaanotto/${id}/priority`); return; }
-    let by = loadJson("wms_worker", "");
+    let by = accountName || loadJson("wms_worker", "");
     if (!by) { by = (prompt("Nimesi (tallentuu prioriteettimerkintään):") || "").trim(); if (!by) return; saveJson("wms_worker", by); }
     await store.set(`vastaanotto/${id}/priority`, { t: Date.now(), by });
     return;
@@ -235,8 +237,9 @@ app.addEventListener("mousemove", (e) => {
 
 async function init() {
   store = await createStore();
-  store.auth.onChange((u) => {
+  store.auth.onChange(async (u) => {
     user = u;
+    accountName = u ? (await loadIdentity(store, u)).me : null;
     if (u) { subscribeDay(); subscribeInventory(); }
     render();
   });

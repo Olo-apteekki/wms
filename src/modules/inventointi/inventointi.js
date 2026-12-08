@@ -9,7 +9,7 @@ import { loadJson, saveJson } from "../../lib/storage.js";
 import { downloadCsv } from "../../lib/csv.js";
 import { loginHtml, doLogin } from "../../lib/auth-ui.js";
 import { $ } from "../../lib/ui.js";
-import { WORKERS } from "../../config/workers.js";
+import { loadIdentity } from "../../lib/identity.js";
 import { sortByRoute, groupShelves, rowsAll, rowsDeviations, rowsToday } from "./domain.js";
 import { fetchExport, loadFromFiles, saveSnapshot, readSnapshot } from "./data.js";
 import { setupView, shelfSelectView, deviationsView, countingView } from "./views.js";
@@ -23,6 +23,7 @@ const NO = ["väärin", "ei", "uudelleen", "uusiksi"];
 let store;
 let user = null;
 let currentWorker = loadJson("wms_worker", "");
+let workerList = [], workerLocked = false; // lukittu = nimi tulee henkilökohtaisesta tilistä
 let undoStack = [];
 let fbCounted = {};
 let unsubscribeCounted = null;
@@ -53,7 +54,7 @@ function setState(u) {
 }
 
 function viewModel() {
-  return { S, workers: WORKERS, currentWorker, storeKind: store.kind, snapshotMeta, today, undoCount: undoStack.length, voiceOn: !!voice };
+  return { S, workers: workerList, workerLocked, currentWorker, storeKind: store.kind, snapshotMeta, today, undoCount: undoStack.length, voiceOn: !!voice };
 }
 
 function render() {
@@ -325,6 +326,7 @@ const actions = {
   goto: (d) => navTo(parseInt(d.idx, 10)),
   undo: () => { stopVoice(); undo(); },
   "finish-shelf": finishShelf,
+  "sign-out": async () => { await store.auth.signOut(); location.reload(); },
 };
 
 app.addEventListener("click", (e) => {
@@ -360,6 +362,11 @@ async function init() {
   camera = createCamera({ video: $("cam-video"), flash: $("cam-flash"), onCode: handleCamScan });
   store.auth.onChange(async (u) => {
     user = u;
+    if (u) {
+      const id = await loadIdentity(store, u);
+      workerList = id.workers; workerLocked = !!id.me;
+      if (id.me) currentWorker = id.me;
+    } else { workerLocked = false; currentWorker = loadJson("wms_worker", ""); }
     if (u && S.phase === "setup" && !snapshotMeta) {
       try { snapshotMeta = (await store.get("inventointi/meta")) || null; } catch { /* ei metatietoa */ }
     }

@@ -1,8 +1,3 @@
-// Työntekijälista (nimivalinta). Yksi paikka kaikille moduuleille (aiemmin kovakoodattu kahteen tiedostoon).
-// Nimi ei ole todennettu – kirjautuminen tehdään yhteisellä laitetilillä.
-export const WORKERS = [
-  "Abdulhalim A.", "Aada K.", "Alaa H.", "Anton T.", "Dilgash O.",
-  "Elsa H.", "Farah D.", "Henri H.", "Ida J.", "Jenni L.", "Jesperi H.",
-  "Jim W.", "Johanna L.", "Khadija M.", "Lubna A.", "Mikael T.",
-  "Milla S.", "Mio R.", "Nea H.", "Ninni T.", "Robert J.", "Roni E.", "Tilda T.",
-].sort();
+// Esimerkkilista paikalliseen testaukseen (?local=1) ja varalistaksi. Oikea työntekijälista on Firebasessa (`config/workers`,
+// vain kirjautuneille) eikä kuulu julkiseen repoon: ks. src/lib/identity.js.
+export const WORKERS = ["Testi A.", "Testi B.", "Testi C."];

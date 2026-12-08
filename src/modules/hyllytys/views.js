@@ -1,6 +1,7 @@
 // Hyllytyksen näkymät: puhtaita funktioita (tila sisään, HTML-merkkijono ulos). Kaikki data esc():n kautta.
 // Toiminnot kytketään data-action-attribuuteilla (ks. hyllytys.js).
 import { esc } from "../../lib/ui.js";
+import { workerFieldHtml } from "../../lib/identity.js";
 import {
   CARTS, PLATES, cartDef, cartBase, cartName, cartOwnerName, isSupplierCart, routeIndex, enrichItem, batchList, batchItems, batchRemaining, allScannedEnriched,
   totals, buildReport,
@@ -64,9 +65,10 @@ function groupHtml(g, { detailed }) {
 /* ───────── Kirjautuminen (Firebase) ───────── */
 export function loginView(v) {
   return `<div class="card"><h1>Hyllytys</h1><p class="sub">Kirjaudu laitteelle (kerran per laite)</p>
-    <div class="mb-12"><label class="label">Sähköposti</label><input id="login-email" class="text-input" type="email" autocomplete="username"></div>
+    <div class="mb-12"><label class="label">Käyttäjätunnus (etunimi)</label><input id="login-email" class="text-input" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
     <div class="mb-12"><label class="label">Salasana</label><input id="login-pass" class="text-input" type="password" autocomplete="current-password"></div>
-    <button class="btn" data-action="login">Kirjaudu</button>${err(v.S.error)}</div>`;
+    <button class="btn" data-action="login">Kirjaudu</button>${err(v.S.error)}
+    <p style="font-size:13px;margin:12px 0 0"><a href="../../aktivoi/">Ensimmäinen kerta? Aktivoi tunnus</a></p></div>`;
 }
 
 /* ───────── Aloitus ───────── */
@@ -75,11 +77,7 @@ export function setupView(v) {
   return `
     ${storeKind === "local" ? `<div class="mode-banner">⚠ Paikallinen tila: data ei jakaudu laitteiden välillä. Täytä <code>src/config/firebase-config.js</code> jakaaksesi datan.</div>` : ""}
     <div class="card"><h1>Hyllytys</h1><p class="sub">Lataa päivän tiedot</p>
-      <div class="mb-12"><label class="label">Käyttäjä</label>
-        <select id="worker-select" class="select" data-change="worker">
-          <option value="">— Valitse —</option>
-          ${workers.map((w) => `<option value="${esc(w)}"${w === currentWorker ? " selected" : ""}>${esc(w)}</option>`).join("")}
-        </select></div>
+      ${workerFieldHtml({ workers, currentWorker, locked: v.workerLocked }, esc)}
       <button class="btn" data-action="load" ${S.loadProgress ? "disabled" : ""}>${esc(S.loadProgress || "📱 Lataa tiedot")}</button>
       ${err(S.error)}${result(S.lastScanResult)}
     </div>

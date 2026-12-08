@@ -1,6 +1,7 @@
 // Vastaanoton näkymät (puhtaita funktioita; kaikki data esc():n kautta).
 import { esc } from "../../lib/ui.js";
 import { formatYmd } from "../../lib/spoken.js";
+import { workerFieldHtml } from "../../lib/identity.js";
 import { lineKey, lineStatus, summarize, splitToCarts, placement, cartDelta, combineDayCarts, dayOrderList } from "./domain.js";
 
 const STATUS = {
@@ -40,9 +41,7 @@ export function startView(v) {
     <a class="back" href="../../../index.html">← WMS</a>
     ${storeKind === "local" ? `<div class="mode-banner">⚠ Paikallinen tila: vastaanotto ei jakaudu laitteiden välillä.</div>` : ""}
     <div class="card"><h1>📥 Toimittajatilauksen vastaanotto</h1>
-      <div class="mb-12"><label class="label">Käyttäjä</label>
-        <select class="select" data-change="worker"><option value="">— Valitse —</option>
-          ${workers.map((w) => `<option value="${esc(w)}"${w === currentWorker ? " selected" : ""}>${esc(w)}</option>`).join("")}</select></div>
+      ${workerFieldHtml({ workers, currentWorker, locked: v.workerLocked, selectId: "worker-select" }, esc)}
       <div class="mb-12"><label class="label">Lataa tilaus (Tilaukset-taulukko, .xlsx)</label>
         <input type="file" id="order-file" accept=".xlsx" style="font-size:14px;width:100%"></div>
       <button class="btn" data-action="load-file" ${S.loading ? "disabled" : ""}>${esc(S.loading || "Avaa tilaus")}</button>
