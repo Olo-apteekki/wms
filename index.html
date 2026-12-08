@@ -6,10 +6,12 @@
 <meta name="theme-color" content="#288264">
 <title>WMS – Olo-apteekki</title>
 <link rel="stylesheet" href="src/styles/theme.css">
+<style>[hidden]{display:none !important}</style>
 </head>
 <body>
 <header class="brand"><div class="brand-label">Olo-apteekki</div><h1>Varastonhallinta</h1></header>
-<nav class="menu">
+<div id="userbar" hidden style="margin:0 0 14px"></div>
+<nav class="menu" id="menu" hidden>
   <a href="src/modules/siirrot/">Siirrot<small>Hyllypaikkojen optimointi: keräily ja hyllytys</small></a>
   <a href="src/modules/hyllytys/">Hyllytys<small>Toimitusten purku ja hyllytys (skannaus, kärryt)</small></a>
   <a href="src/modules/hyllypaikka/">Hyllypaikka<small>Farmaseuteille: skannaa viivakoodi tai hae nimellä, näet hyllypaikan</small></a>
@@ -20,5 +22,56 @@
   <a href="src/modules/raportti/">Raportti<small>Reaaliaikainen yhteenveto: hyllytys, purku, inventointi (tietokone)</small></a>
   <a href="src/modules/kayttajat/">Käyttäjät<small>Ylläpito: lisää työntekijä, anna tunnus ja aktivointikoodi, poista pääsy</small></a>
 </nav>
+<script type="module">
+// Kirjautumisvalikko etusivulle: näyttää kirjautuneen käyttäjän + "Kirjaudu ulos", tai kirjautumislomakkeen.
+// Paikallisessa tilassa (?local=1) kirjautumista ei tarvita, jolloin palkkia ei näytetä.
+import { createStore } from "./src/lib/store/index.js";
+import { loadIdentity, toLoginEmail } from "./src/lib/identity.js";
+import { esc } from "./src/lib/ui.js";
+
+const bar = document.getElementById("userbar");
+const menu = document.getElementById("menu");
+const field = "width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid #ccc;font-size:15px;margin-bottom:8px";
+const box = "padding:10px 12px;border-radius:14px;background:#f4f9f7;border:1px solid #c9e0d8";
+let store, busy = false, error = "";
+
+async function render(user) {
+  bar.hidden = false;
+  menu.hidden = !user; // osiot näkyvät vasta kirjautumisen jälkeen
+  if (user) {
+    let me = null;
+    try { me = (await loadIdentity(store, user)).me; } catch { me = null; }
+    bar.innerHTML = `<div style="${box};display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <span>👤 <b>${esc(me || "Yhteinen laitetili")}</b>${me ? "" : `<br><small style="color:#888">Nimi valitaan moduulissa</small>`}</span>
+      <button type="button" id="ub-out" class="btn" style="width:auto;padding:6px 12px;font-size:13px">Kirjaudu ulos</button></div>`;
+    document.getElementById("ub-out").onclick = async () => {
+      if (!me && !confirm("Kirjaudutaanko ulos laitetilistä? Takaisin pääsee vain sähköpostilla ja salasanalla.")) return;
+      await store.auth.signOut();
+    };
+    return;
+  }
+  bar.innerHTML = `<div style="${box}"><div style="font-weight:600;margin-bottom:8px">Kirjaudu</div>
+    <input id="ub-user" class="text-input" type="text" placeholder="Käyttäjätunnus (etunimi)" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" style="${field}">
+    <input id="ub-pass" class="text-input" type="password" placeholder="Salasana" autocomplete="current-password" style="${field}">
+    <button type="button" id="ub-in" class="btn primary">Kirjaudu</button>
+    ${error ? `<div class="error-box" style="margin-top:8px;padding:8px">${esc(error)}</div>` : ""}
+    <p style="font-size:13px;margin:10px 0 0"><a href="src/aktivoi/">Ensimmäinen kerta? Aktivoi tunnus</a></p></div>`;
+  const submit = async () => {
+    if (busy) return;
+    busy = true; error = "";
+    try { await store.auth.signIn(toLoginEmail(document.getElementById("ub-user").value), document.getElementById("ub-pass").value); }
+    catch (e) { error = "Kirjautuminen epäonnistui: " + (e.code || e.message); render(null); }
+    busy = false;
+  };
+  document.getElementById("ub-in").onclick = submit;
+  document.getElementById("ub-pass").onkeydown = (e) => { if (e.key === "Enter") submit(); };
+}
+
+try {
+  store = await createStore();
+  if (store.auth && store.auth.required) store.auth.onChange((u) => render(u));
+  else menu.hidden = false; // paikallinen tila: ei kirjautumista
+} catch (e) { console.warn("Kirjautumisvalikko ei käytettävissä", e); menu.hidden = false; bar.hidden = true; }
+</script>
 </body>
 </html>
