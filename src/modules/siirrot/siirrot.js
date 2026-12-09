@@ -19,7 +19,7 @@ const CLAIM_TTL = 90 * 60 * 1000; // vapauttamaton varaus vanhenee 90 min kulutt
 const PRODUCTS_CSV = "https://storage.googleapis.com/olo-export-data/hyllytys-app-export000000000000.csv";
 const NO_TARGET = ["ok", "uusi", "", "vanha", "not available", "tyhjä", "dimensiot", "n/a"];
 
-let store, user = null, unsub = null;
+let store, user = null, unsub = null, unsubBlocked = null;
 let me = loadJson("wms_worker", "");
 let batch = loadJson(KEY_BATCH, ""); // oman erän tunniste
 let phase = loadJson(KEY_PHASE, "pick") === "put" ? "put" : "pick";
@@ -35,6 +35,8 @@ const itemKey = (it) => `${it.sku}|${it.from}|${it.to}`;
 const fbKey = (k) => k.replace(/[.#$/[\]]/g, "_");
 const basePath = () => `sessions/${todayKey()}/siirrot`;
 const rec = (it) => shared[fbKey(itemKey(it))];
+const toOf = (it) => rec(it)?.to || it.to; // vaihdettu kohdepaikka, jos alkuperäinen ei ollut tyhjä
+let blocked = {}; // fbKey(paikka) -> {by, t, sku}: tänään täyteen ilmoitetut paikat
 
 export function parseSiirtoCsv(text) {
   const rows = parseCsvObjects(text);
@@ -75,13 +77,56 @@ function isHandled(it) {
   return phase === "pick" ? s !== "claimed" : s === "placed";
 }
 function sortedItems() {
-  const field = phase === "pick" ? "from" : "to";
-  return [...phaseItems()].sort((a, b) => cmpSerpentine(a[field], b[field]));
+  const f = (it) => (phase === "pick" ? it.from : toOf(it));
+  return [...phaseItems()].sort((a, b) => cmpSerpentine(f(a), f(b)));
 }
 
 /* ───────── Kirjoitukset ───────── */
-const write = (it, state) =>
-  store.set(`${basePath()}/${fbKey(itemKey(it))}`, { state, by: me, t: Date.now(), batch });
+// Kohdepaikka voi vaihtua kesken hyllytyksen (paikka ei ollutkaan tyhjä): vaihdettu paikka tallentuu tilaan (`to`) ja säilyy tilamuutoksissa.
+const write = (it, state) => {
+  const rec0 = { state, by: me, t: Date.now(), batch };
+  const alt = rec(it)?.to;
+  if (alt) rec0.to = alt;
+  return store.set(`${basePath()}/${fbKey(itemKey(it))}`, rec0);
+};
+
+// Päivän ilmoitetut "ei tyhjä" -paikat (sessions/{pvm}/siirrotBlocked/{paikka}): eivät tule ehdotuksiksi kenellekään
+const blockedPath = () => `sessions/${todayKey()}/siirrotBlocked`;
+const isBlocked = (code) => !!blocked[fbKey(up(code))];
+
+// Seuraava soveltuva vapaa paikka: sama kokoluokka kuin optimikoko (tai yhtä suurempi), lähimpänä alkuperäistä paikkaa
+function findAlternative(it) {
+  const optI = sizeIdx(it.opt);
+  const start = up(toOf(it));
+  const all = [...locations].sort((a, b) => cmpSerpentine(a.code, b.code));
+  const posOf = new Map(all.map((l, i) => [l.code, i]));
+  const p0 = posOf.has(start) ? posOf.get(start) : 0;
+  const cands = computeFree().filter((l) => {
+    if (l.code === start || isBlocked(l.code)) return false;
+    const d = sizeIdx(l.size) - optI;
+    if (d !== 0 && d !== 1) return false;
+    if (sizeIdx(l.size) === 0 && !l.code.startsWith("F")) return false; // XXS vain F-alueelle
+    return true;
+  });
+  cands.sort((a, b) => (sizeIdx(a.size) - optI) - (sizeIdx(b.size) - optI) || Math.abs(posOf.get(a.code) - p0) - Math.abs(posOf.get(b.code) - p0));
+  return cands[0] || null;
+}
+
+async function occupiedTarget(key) {
+  const it = allItems.find((x) => itemKey(x) === key);
+  if (!it || phase !== "put") return;
+  const old = toOf(it);
+  if (!confirm(`Onko paikka ${old} jo täynnä (siinä on tuotteita)? Annetaan tilalle seuraava soveltuva paikka.`)) return;
+  if (!locations || !occupied) {
+    await loadFreeData();
+    if (!locations || !occupied) { alert("Hyllypaikkatietoja ei saatu haettua, joten uutta paikkaa ei voi ehdottaa."); return; }
+  }
+  await store.set(`${blockedPath()}/${fbKey(up(old))}`, { by: me, t: Date.now(), sku: it.sku });
+  blocked[fbKey(up(old))] = { by: me, t: Date.now(), sku: it.sku };
+  const alt = findAlternative(it);
+  if (!alt) { alert(`Paikka ${old} merkitty täyteen, mutta soveltuvaa vapaata paikkaa ei löytynyt. Ohita tuote tai kysy esihenkilöltä.`); return; }
+  await store.set(`${basePath()}/${fbKey(itemKey(it))}`, { state: rec(it)?.state || "picked", by: me, t: Date.now(), batch, to: alt.code });
+}
 
 async function takeBatch() {
   if (!me) { alert("Valitse ensin käyttäjä"); return; }
@@ -172,7 +217,8 @@ function renderCards() {
   const putMode = phase === "put";
   container.innerHTML = sortedItems().map((it, i) => {
     const handledNow = isHandled(it);
-    const loc = putMode ? it.to : it.from;
+    const loc = putMode ? toOf(it) : it.from;
+    const changed = putMode && !!rec(it)?.to;
     const skipped = stateOf(it) === "skipped";
     return `<div class="card${handledNow || skipped ? " done" : ""}">
       <div class="card-top">
@@ -181,10 +227,11 @@ function renderCards() {
         ${it.diff > 0 ? `<span class="diff-badge">Δ${it.diff}</span>` : ""}
       </div>
       <div class="location-box ${putMode ? "to" : "from"}">
-        <div class="loc-label">${putMode ? "Uusi hyllypaikka" : "Hyllypaikka (nykyinen)"}</div>
+        <div class="loc-label">${putMode ? (changed ? "Uusi hyllypaikka (vaihdettu, edellinen oli täynnä)" : "Uusi hyllypaikka") : "Hyllypaikka (nykyinen)"}</div>
         <div class="loc-code">${esc(loc)}</div>
       </div>
       <div class="size-info">Koko: <strong>${esc(it.koko || "?")}</strong><span class="arrow">→</span><strong style="color:#1e5f49">${esc(it.opt || "?")}</strong></div>
+      ${putMode && !handledNow && !skipped ? `<button class="btn" style="margin-bottom:8px" data-act="occupied" data-key="${esc(itemKey(it))}">⚠ Paikka ei ole tyhjä — anna seuraava</button>` : ""}
       ${handledNow || skipped ? "" : `<div class="btn-row">
         <button class="btn skip-btn" data-act="skip" data-key="${esc(itemKey(it))}">✕ Ohita</button>
         <button class="btn primary" data-act="done" data-key="${esc(itemKey(it))}">${putMode ? "✓ Hyllytetty" : "✓ Kerätty"}</button>
@@ -241,8 +288,9 @@ function computeFree() {
     const r = rec(it);
     if (!r || (r.state === "claimed" && now - (r.t || 0) > CLAIM_TTL)) continue;
     if ((r.state === "picked" || r.state === "placed") && known.has(up(it.from))) free.add(up(it.from));
-    if (["claimed", "picked", "placed"].includes(r.state)) free.delete(up(it.to));
+    if (["claimed", "picked", "placed"].includes(r.state)) free.delete(up(toOf(it)));
   }
+  for (const l of locations) if (isBlocked(l.code)) free.delete(l.code);
   return locations.filter((l) => free.has(l.code));
 }
 
@@ -312,6 +360,8 @@ function showFree() {
 function subscribeShared() {
   unsub?.();
   unsub = store.subscribe(basePath(), (val) => { shared = val || {}; if (allItems.length) { refresh(); if (view === "free" && locations && occupied) renderFree(); } });
+  unsubBlocked?.();
+  unsubBlocked = store.subscribe(blockedPath(), (val) => { blocked = val || {}; if (view === "free" && locations && occupied) renderFree(); });
 }
 
 let workerList = [], workerLocked = false; // lukittu = nimi tulee henkilökohtaisesta tilistä
@@ -403,7 +453,9 @@ $("retry-btn").addEventListener("click", fetchData);
 $("worker-sel").addEventListener("change", (e) => { me = e.target.value; saveJson("wms_worker", me); refresh(); });
 $("cards-container").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-act]");
-  if (btn) mark(btn.dataset.key, btn.dataset.act);
+  if (!btn) return;
+  if (btn.dataset.act === "occupied") occupiedTarget(btn.dataset.key);
+  else mark(btn.dataset.key, btn.dataset.act);
 });
 $("login-view").addEventListener("click", async (e) => {
   if (e.target.closest('[data-action="login"]')) {
